@@ -113,7 +113,14 @@ class Worker:
         self.busy += 1
         try:
             name = msg.get("name")
-            if name in NEEDS_COMPUTER:
+            from .server import LOCAL_ONLY
+
+            if name in LOCAL_ONLY:
+                result = CallToolResult(
+                    content=[TextContent(type="text", text=f"{name} isn't available in a cloud browser.")],
+                    is_error=True,
+                )
+            elif name in NEEDS_COMPUTER:
                 text = NEEDS_COMPUTER[name] + "." + CLOUD_NOTE
                 result = CallToolResult(content=[TextContent(type="text", text=text)], is_error=True)
             else:

@@ -1,0 +1,24 @@
+#!/bin/sh
+# Start Assertify's MCP server (stdio). Uses uv's `uvx`; if uv isn't installed, installs it first with
+# uv's official installer (into ~/.local/bin, without editing shell profiles).
+# Everything except the server itself writes to stderr: stdout is the MCP connection.
+set -e
+SOURCE="${ASSERTIFY_SOURCE:-git+https://github.com/romaklym/assertify}"
+
+UVX="$(command -v uvx 2>/dev/null || true)"
+if [ -z "$UVX" ]; then
+  for d in "$HOME/.local/bin" "$HOME/.cargo/bin" /opt/homebrew/bin /usr/local/bin; do
+    if [ -x "$d/uvx" ]; then UVX="$d/uvx"; break; fi
+  done
+fi
+if [ -z "$UVX" ]; then
+  echo "Assertify: installing uv (https://docs.astral.sh/uv), needed once..." >&2
+  curl -LsSf https://astral.sh/uv/install.sh | env UV_NO_MODIFY_PATH=1 sh 1>&2
+  UVX="$HOME/.local/bin/uvx"
+  if [ ! -x "$UVX" ]; then
+    echo "Assertify: couldn't install uv. Install it from https://docs.astral.sh/uv and restart." >&2
+    exit 1
+  fi
+fi
+
+exec "$UVX" --from "$SOURCE" assertify serve

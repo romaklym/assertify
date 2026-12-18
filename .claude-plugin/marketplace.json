@@ -10,6 +10,11 @@
       "name": "assertify",
       "source": "./plugin",
       "description": "Use websites you're logged in to. The browser and your encrypted logins stay on your computer."
+    },
+    {
+      "name": "assertify-local",
+      "source": "./plugin-local",
+      "description": "Assertify on this computer: one command to install (it fetches uv if needed), and ask Claude to set up disposable cloud browsers on your own Fly.io account."
     }
   ]
 }

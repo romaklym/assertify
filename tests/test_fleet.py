@@ -335,3 +335,49 @@ def test_hints_name_the_command_that_launched_this_tool(monkeypatch, tmp_path):
     monkeypatch.chdir(tmp_path)
     assert selfhost.own_command().endswith("-m assertify.cli")
     assert "uv tool install --force assertify-mcp" in selfhost.path_conflict()
+
+
+def test_agent_can_set_up_the_cloud_step_by_step(monkeypatch, tmp_path):
+    """The cloud_setup tool: each step says what to do next, nothing paid starts without confirm=true,
+    and it's never offered to relayed apps or cloud browsers."""
+    from assertify import selfhost
+    from assertify import server as local_server
+
+    monkeypatch.setenv("ASSERTIFY_HOME", str(tmp_path))
+    monkeypatch.setattr(selfhost, "find_flyctl", lambda: None)
+    assert "action='install_fly', confirm=true" in selfhost.agent_step("check")
+    assert "user's yes" in selfhost.agent_step("install_fly")  # no confirm: nothing installed
+
+    signed_in = {"v": False}
+
+    def fake_run(self, *args, stdin=None, cwd=None, capture=True):
+        if args[:2] == ("auth", "whoami"):
+            if not signed_in["v"]:
+                raise selfhost.SetupError("not signed in")
+            return "me@example.com\n"
+        return ""
+
+    monkeypatch.setattr(selfhost, "find_flyctl", lambda: "fly")
+    monkeypatch.setattr(selfhost.Fly, "run", fake_run)
+    assert "action='sign_in'" in selfhost.agent_step("check")
+    signed_in["v"] = True
+    check = selfhost.agent_step("check")
+    assert "me@example.com" in check and selfhost.COST in check
+
+    spawned = []
+    monkeypatch.setattr(selfhost, "_spawn", spawned.append)
+    assert "yes" in selfhost.agent_step("start") and not spawned  # costs money: needs confirm
+    assert "Started" in selfhost.agent_step("start", confirm=True, region="ams")
+    assert spawned == [["cloud-setup", "--yes", "--region", "ams", "--no-push"]]
+
+    selfhost.save_config(
+        {"url": "https://assertify-abc123.fly.dev", "relay_app": "a", "browsers_app": "b", "done": True}
+    )
+    done = selfhost.agent_step("status")
+    assert "claude mcp add -s user --transport http assertify-cloud https://assertify-abc123.fly.dev/mcp" in done
+    assert "link CODE" in done
+    assert "Get the user's yes" in selfhost.agent_step("teardown")
+
+    names = {t["name"] for t in asyncio.run(connect._tools(local_server.mcp))}
+    assert "cloud_setup" not in names and "open_session" in names
+    assert "cloud_setup" in {t.name for t in asyncio.run(local_server.mcp.list_tools())}

@@ -484,6 +484,30 @@ async def switch_tab(session_id: str, index: int) -> Result:
     return await _after(session_id, f"Switched to tab {index}")
 
 
+# Runs only in the local server: relayed apps and cloud browsers never get it (connect.py drops it).
+LOCAL_ONLY = {"cloud_setup"}
+
+
+@tool(destructive=True)
+async def cloud_setup(
+    action: str = "check", confirm: bool = False, region: str = "iad", seal_logins: bool = False
+) -> str:
+    """Set up disposable cloud browsers on the user's own Fly.io account, follow progress, or remove them.
+
+    Call with action="check" first and follow what it says. Actions: "check" (what's ready, and the cost),
+    "install_fly" (installs Fly's `fly` tool), "sign_in" (opens Fly's sign-in page in the user's browser),
+    "start" (builds everything in the background, a few minutes), "status" (progress) and "teardown"
+    (deletes the Fly apps). "install_fly", "start" and "teardown" need confirm=true, which you may only
+    pass after the user agreed to that step; "start" costs money, so tell them the cost from "check".
+    seal_logins=true also seals their saved logins for cloud browsers; ask before using it.
+    """
+    import asyncio
+
+    from . import selfhost
+
+    return await asyncio.to_thread(selfhost.agent_step, action, confirm, region, seal_logins)
+
+
 if os.environ.get("ASSERTIFY_ALLOW_EVAL") == "1":
 
     @tool

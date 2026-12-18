@@ -84,7 +84,20 @@ Log in once per account; each one is saved under its email. Your agent then open
 
 ## 🚀 Quick start
 
-You need [uv](https://docs.astral.sh/uv/getting-started/installation/):
+**Install it from your AI tool.** One command, nothing else to download first (it fetches
+[uv](https://docs.astral.sh/uv/) by itself the first time if you don't have it; macOS and Linux):
+
+| Client | Command |
+|---|---|
+| Claude Code | `claude plugin marketplace add romaklym/assertify && claude plugin install assertify-local@assertify` |
+| Codex | `codex mcp add assertify -- sh -c 'eval "$(curl -fsSL https://raw.githubusercontent.com/romaklym/assertify/main/plugin-local/bin/assertify-serve)"'` |
+
+Restart the client, then just ask it: **"Set up Assertify cloud browsers."** It checks what's ready, opens
+Fly.io's sign-in page for you (you can sign up there), tells you the cost and waits for your yes, then
+builds disposable cloud browsers on your own Fly.io account (see [below](#run-it-on-your-own-flyio-account)).
+Or ask it to log in to a site and use it with the browser on this computer; no cloud needed for that.
+
+**Already have uv, or on Windows?** Install uv if you need it:
 
 - **macOS / Linux:** `curl -LsSf https://astral.sh/uv/install.sh | sh`
 - **Windows (PowerShell):** `powershell -ExecutionPolicy ByPass -c "irm https://astral.sh/uv/install.ps1 | iex"`
@@ -343,7 +356,8 @@ and [PRIVACY.md](PRIVACY.md).
 
 ### Run it on your own Fly.io account
 
-To keep the relay and the browsers on infrastructure you own, one command sets everything up:
+To keep the relay and the browsers on infrastructure you own, ask your agent to "set up Assertify cloud
+browsers" (with the `assertify-local` plugin or the local server, it uses the `cloud_setup` tool), or run:
 
 ```
 uvx assertify-mcp cloud-setup        # installs Fly's `fly` tool if needed, signs you in or up

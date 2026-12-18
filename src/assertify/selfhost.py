@@ -450,3 +450,160 @@ def teardown(yes: bool = False) -> int:
     config_path().unlink(missing_ok=True)
     print("This computer uses https://mcp.assertify.co again.")
     return 0
+
+
+# --- the same setup, driven by an AI agent through the cloud_setup tool -----------------------------
+#
+# A stdio MCP server can't ask questions on the terminal and its stdout is the protocol, so every step
+# that runs flyctl runs as a separate process with its output in a log, and the agent asks the user
+# (cost, installing flyctl, deleting the apps) before it passes confirm=true.
+
+LOG = "cloud-setup.log"
+PID = "cloud-setup.pid"
+_ANSI = __import__("re").compile(r"\x1b\[[0-9;?]*[A-Za-z]")
+
+
+def _running() -> bool:
+    path = vault_home() / PID
+    try:
+        pid = int(path.read_text())
+    except (OSError, ValueError):
+        return False
+    try:
+        os.kill(pid, 0)
+    except (OSError, SystemError):
+        path.unlink(missing_ok=True)
+        return False
+    return True
+
+
+def _log_tail(lines: int = 12) -> str:
+    try:
+        text = (vault_home() / LOG).read_text(errors="replace")
+    except OSError:
+        return ""
+    text = _ANSI.sub("", text).replace("\r", "\n")
+    return "\n".join([line for line in text.splitlines() if line.strip()][-lines:])
+
+
+def _spawn(args: list[str]) -> None:
+    log = open(vault_home() / LOG, "w")  # noqa: SIM115 - the child owns it
+    extra = {"creationflags": 0x00000200} if platform.system() == "Windows" else {"start_new_session": True}
+    p = subprocess.Popen(
+        [sys.executable, "-m", "assertify.cli", *args],
+        stdin=subprocess.DEVNULL,
+        stdout=log,
+        stderr=subprocess.STDOUT,
+        env={**os.environ, "PYTHONUNBUFFERED": "1", "FLY_NO_UPDATE_CHECK": "1"},
+        **extra,
+    )
+    log.close()
+    (vault_home() / PID).write_text(str(p.pid))
+
+
+def _finished(url: str) -> str:
+    me = own_command()
+    return (
+        f"The user's cloud is ready at {url}. To use cloud browsers, they add it as a remote MCP connector:\n"
+        f"  Claude Code: claude mcp add -s user --transport http assertify-cloud {url}/mcp\n"
+        f"  Codex: codex mcp add assertify-cloud --url {url}/mcp\n"
+        f"  claude.ai, ChatGPT and others: a custom connector with the URL {url}/mcp\n"
+        f"The first time, the connector shows a code; the user approves it by running `{me} link CODE` "
+        "on this computer (approving is theirs to do, not yours). Sessions then run in a disposable cloud "
+        "browser whenever this computer isn't connected."
+    )
+
+
+def agent_step(action: str = "check", confirm: bool = False, region: str = "iad", seal_logins: bool = False) -> str:
+    """One step of cloud setup for an agent. Returns text that says what happened and what to do next."""
+    action = (action or "check").strip().lower()
+    cfg = load_config()
+    exe = find_flyctl()
+    fly = Fly(exe) if exe else None
+
+    if action == "status" or (action in ("check", "start") and _running()):
+        tail = _log_tail()
+        if _running():
+            return "Setup is still running (building takes a few minutes). Latest output:\n" + tail
+        if load_config().get("done"):
+            return _finished(load_config()["url"]) + "\n\nSetup output:\n" + tail
+        return "Setup isn't running. Its last output:\n" + (tail or "(none)")
+
+    if action == "check":
+        if cfg.get("done"):
+            return _finished(cfg["url"]) + "\nTo delete it: action='teardown', after the user agrees."
+        if not exe:
+            return (
+                "Fly.io's `fly` tool isn't installed. Ask the user whether to install it (Fly's official "
+                "installer), then call cloud_setup(action='install_fly', confirm=true)."
+            )
+        try:
+            who = fly.run("auth", "whoami").strip().splitlines()[-1]
+        except SetupError:
+            return (
+                "The user isn't signed in to Fly.io. Call cloud_setup(action='sign_in') to open Fly's sign-in page "
+                "in their browser (they can sign up there too), then call check again once they're done."
+            )
+        resume = f" An earlier run stopped part-way; start picks up {cfg['relay_app']}." if cfg.get("relay_app") else ""
+        return (
+            f"Signed in to Fly.io as {who}. Ready to build.{resume}\n"
+            f"Setup creates two apps on that Fly account: a private relay and the disposable browsers. "
+            f"Cost: {COST}. Fly needs a payment card on the account (https://fly.io/trial).\n"
+            "Tell the user this cost and get their yes, then call cloud_setup(action='start', confirm=true). "
+            "Ask separately before passing seal_logins=true, which seals their saved logins for cloud browsers."
+        )
+
+    if action == "install_fly":
+        if exe:
+            return "Fly's `fly` tool is already installed. Call cloud_setup(action='check')."
+        if not confirm:
+            return "Installing Fly's tool needs the user's yes first; then call again with confirm=true."
+        cmd = (
+            ["powershell", "-Command", "iwr https://fly.io/install.ps1 -useb | iex"]
+            if platform.system() == "Windows"
+            else ["sh", "-c", "curl -L https://fly.io/install.sh | sh"]
+        )
+        p = subprocess.run(cmd, stdin=subprocess.DEVNULL, capture_output=True, text=True)
+        if p.returncode != 0 or not find_flyctl():
+            return "Installing flyctl failed:\n" + (p.stderr or p.stdout)[-1500:]
+        return "Installed Fly's `fly` tool. Call cloud_setup(action='check') next."
+
+    if action == "sign_in":
+        if not exe:
+            return "Install Fly's tool first: cloud_setup(action='install_fly', confirm=true), after the user agrees."
+        log = open(vault_home() / LOG, "w")  # noqa: SIM115
+        subprocess.Popen(
+            [exe, "auth", "login"], stdin=subprocess.DEVNULL, stdout=log, stderr=subprocess.STDOUT,
+            env={**os.environ, "FLY_NO_UPDATE_CHECK": "1"},
+        )  # fmt: skip
+        log.close()
+        return (
+            "Opened Fly.io's sign-in page in the user's browser (new users can sign up from it). Ask them to "
+            "finish signing in, then call cloud_setup(action='check')."
+        )
+
+    if action == "start":
+        if cfg.get("done"):
+            return f"Already set up at {cfg['url']}."
+        if not confirm:
+            return f"Starting creates paid apps on the user's Fly account ({COST}). Get their yes, then confirm=true."
+        if not exe or not fly.signed_in():
+            return "Not ready: call cloud_setup(action='check') and follow what it says."
+        _spawn(["cloud-setup", "--yes", "--region", region, *([] if seal_logins else ["--no-push"])])
+        return (
+            "Started. Building takes a few minutes. Call cloud_setup(action='status') every minute or so "
+            "and tell the user how it's going."
+        )
+
+    if action == "teardown":
+        if not cfg.get("relay_app"):
+            return "No cloud set up from this computer."
+        if not confirm:
+            return f"This deletes {cfg['relay_app']} and {cfg['browsers_app']} from Fly. Get the user's yes first."
+        p = subprocess.run(
+            [sys.executable, "-m", "assertify.cli", "cloud-teardown", "--yes"],
+            stdin=subprocess.DEVNULL, capture_output=True, text=True,
+        )  # fmt: skip
+        return _ANSI.sub("", p.stdout + p.stderr).strip()[-2000:]
+
+    return "Unknown action. Use check, install_fly, sign_in, start, status or teardown."

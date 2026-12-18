@@ -245,7 +245,13 @@ def unlink() -> int:
 async def _tools(mcp) -> list[dict]:
     # cleandoc: Python 3.13 strips docstring indentation at compile time and 3.10-3.12 don't,
     # so normalise here to get the same tool list on every version.
-    tools = [t.model_dump(mode="json", by_alias=True, exclude_none=True) for t in await mcp.list_tools()]
+    from .server import LOCAL_ONLY
+
+    tools = [
+        t.model_dump(mode="json", by_alias=True, exclude_none=True)
+        for t in await mcp.list_tools()
+        if t.name not in LOCAL_ONLY  # setting up a cloud is for the computer's own agent, not relayed apps
+    ]
     for t in tools:
         if t.get("description"):
             t["description"] = inspect.cleandoc(t["description"])
@@ -255,7 +261,11 @@ async def _tools(mcp) -> list[dict]:
 async def _run_call(mcp, ws, send_lock: asyncio.Lock, msg: dict) -> None:
     from mcp.types import CallToolResult, TextContent
 
+    from .server import LOCAL_ONLY
+
     try:
+        if msg["name"] in LOCAL_ONLY:
+            raise ValueError(f"{msg['name']} only runs in Assertify on this computer, not through the relay.")
         result = await mcp.call_tool(msg["name"], msg.get("arguments") or {})
     except Exception as e:  # the same readable error the local server would return
         result = CallToolResult(content=[TextContent(type="text", text=str(e) or type(e).__name__)], is_error=True)
