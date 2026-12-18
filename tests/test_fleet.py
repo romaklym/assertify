@@ -44,16 +44,18 @@ def _db(tmp_path):
 
 def test_push_stores_only_sealed_blobs(server, tmp_path):  # noqa: F811
     _sign_in(server, lambda code, _req: assert_ok(connect.link(code, yes=True)))
-    Vault().save("me@example.com", {"cookies": [COOKIE], "origins": []}, {"start_url": "https://example.com/"})
+    # A long secret: a two-byte value like "ok" can turn up in random ciphertext by chance.
+    secret = {**COOKIE, "value": "secret-session-value-0123456789"}
+    Vault().save("me@example.com", {"cookies": [secret], "origins": []}, {"start_url": "https://example.com/"})
 
     assert connect.cloud_push(["me@example.com"]) == 0
     rows = _db(tmp_path).execute("SELECT device_id, slot, blob FROM sealed").fetchall()
     assert len(rows) == 1
     did, slot, blob = rows[0]
     assert slot == connect.slot_of("me@example.com") and "example" not in slot
-    assert b"me@example.com" not in blob and COOKIE["value"].encode() not in blob
+    assert b"me@example.com" not in blob and secret["value"].encode() not in blob
     data = json.loads(sealed.open_(PRIV, blob, sealed.aad(did, slot)))
-    assert data["name"] == "me@example.com" and data["state"]["cookies"][0]["value"] == COOKIE["value"]
+    assert data["name"] == "me@example.com" and data["state"]["cookies"][0]["value"] == secret["value"]
 
     assert connect.cloud_push(["me@example.com"]) == 0  # pushing again replaces, not duplicates
     assert _db(tmp_path).execute("SELECT COUNT(*) FROM sealed").fetchone()[0] == 1
