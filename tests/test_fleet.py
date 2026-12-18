@@ -331,7 +331,7 @@ def test_hints_name_the_command_that_launched_this_tool(monkeypatch, tmp_path):
     other.write_text('#!/bin/bash\nexec "$HOME/.assertify/runner/assertify-runner" "$@"\n')
     other.chmod(0o755)
     monkeypatch.setattr(selfhost.sys, "prefix", str(tmp_path / "venv"))
-    monkeypatch.setenv("PATH", str(tmp_path))
+    monkeypatch.setattr(selfhost.shutil, "which", lambda name: str(other) if name == "assertify" else None)
     monkeypatch.chdir(tmp_path)
     assert selfhost.own_command().endswith("-m assertify.cli")
     assert "uv tool install --force assertify-mcp" in selfhost.path_conflict()
