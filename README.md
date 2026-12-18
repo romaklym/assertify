@@ -325,6 +325,22 @@ Set `ASSERTIFY_HUMANIZE=0` to turn the human input off (faster; fine for your ow
 
 Many sites' terms forbid automated access. LinkedIn, Facebook, Instagram, Threads, X and TikTok say so explicitly and do restrict accounts for it. Assertify recognises these sites, runs slower on them, caps page loads lower and tells the agent to keep tasks small and personal. Light personal use (checking your own messages, updating your own profile) is usually fine; scraping, bulk messaging or mass connecting is how accounts get restricted. You are responsible for following the terms of the sites you use.
 
+## ☁️ Cloud browsers (when your computer is off)
+
+With the hosted relay you can let your agent use a login even while your computer is off. Seal it once:
+
+```
+uvx assertify-mcp cloud-push github     # seal one saved login for cloud browsers
+uvx assertify-mcp cloud-list            # what's sealed
+uvx assertify-mcp cloud-forget github   # remove it from the server (no name: remove all)
+```
+
+When your computer isn't connected, the relay starts a fresh single-use browser machine for you, opens
+the sealed login in memory, runs the session, and destroys the machine after it has been idle for 10
+minutes. The relay stores only the sealed copy and can't read it. Logging in, hand-offs and uploads
+still need your computer. Details and the trust model: [deploy/README.md](deploy/README.md#disposable-cloud-browsers)
+and [PRIVACY.md](PRIVACY.md).
+
 ## 🔒 Security
 
 - **Storage:** `~/.assertify-mcp/profiles/<name>.enc`, AES-256-GCM, file mode `0600`, folder `0700`. The profile name is bound into the ciphertext, so files can't be swapped or renamed.

@@ -67,3 +67,50 @@ fly secrets set ASSERTIFY_REVIEW_DEVICE=<demo device ID> ASSERTIFY_REVIEW_PASSPH
 The demo profile only allows 127.0.0.1, so the passphrase gives no way to browse other sites. Ten
 wrong passphrases from one address block it for an hour. Turn the box off after review with
 `fly secrets unset ASSERTIFY_REVIEW_PASSPHRASE`, and stop the demo with `fly scale count 0 -c fly.demo.toml`.
+
+## Disposable cloud browsers
+
+When a user's computer isn't connected, the relay can start a throwaway browser for them in a fresh
+Fly Machine (a Firecracker microVM), run the session there, and destroy the machine afterwards. Code:
+[`fleet.py`](../src/assertify/fleet.py) (starting and tracking machines),
+[`worker.py`](../src/assertify/worker.py) (what runs on the machine),
+[`sealed.py`](../src/assertify/sealed.py) (the encryption).
+
+How the logins get there without the relay being able to read them:
+
+1. On their computer the user runs `assertify cloud-push NAME`. It seals that login to the fleet's
+   public key (X25519 + AES-256-GCM, bound to their computer's ID) and uploads it. The server stores it
+   under an HMAC of the name, so it never sees names or emails, and it has no private key.
+2. A tool call arrives while the computer is offline. The relay starts one machine for that user with a
+   one-time ticket (valid 2 minutes, single use).
+3. The machine dials back to `/worker`, gets the sealed logins, and opens them with the fleet private
+   key, which is a secret of the fleet app only. They go into a vault in `/dev/shm` under a random key
+   that never leaves the process.
+4. After each call, refreshed cookies are sealed again and sent back. After 10 idle minutes (or 1 hour
+   in all) the worker exits, wipes its folder, and Fly destroys the machine (`auto_destroy`).
+
+Trust: whoever holds the fleet private key (the operator) could open the logins, and so could anyone
+who controls a running machine. The relay database alone, or a copy of it, can't. `assertify
+cloud-forget` deletes a user's sealed logins; `assertify unlink` deletes them too.
+
+Logging in, hand-offs, browser settings and uploads still need the user's computer; the worker says so.
+
+### Setup
+
+```
+assertify fleet-keygen                              # prints a key pair and its fingerprint
+fly apps create assertify-browsers
+fly secrets set -a assertify-browsers ASSERTIFY_WORKER_KEY=<private key> --stage
+fly deploy --build-only --push -c fly.fleet.toml --image-label latest
+fly tokens create deploy -a assertify-browsers      # a token for this app only
+
+fly secrets set ASSERTIFY_FLEET=fly ASSERTIFY_FLEET_APP=assertify-browsers \
+  ASSERTIFY_WORKER_PUBKEY=<public key> FLY_API_TOKEN=<that token>
+```
+
+Each browser runs as `shared-cpu-2x` with 2 GB, about $0.016 an hour while running at Fly's listed
+prices, and costs nothing once destroyed. Optional: `ASSERTIFY_FLEET_IDLE` (seconds, default 600),
+`ASSERTIFY_FLEET_MAX_LIFE` (default 3600), `ASSERTIFY_FLEET_REGION`.
+
+For local development, `ASSERTIFY_FLEET=local` runs the worker as a subprocess; set both
+`ASSERTIFY_WORKER_PUBKEY` and `ASSERTIFY_WORKER_KEY` in the relay's environment for that.

@@ -41,12 +41,28 @@ When you add Assertify to an AI app through `https://mcp.assertify.co/mcp` and r
   random ID for your computer with the name it reports (its hostname), the list of tools it offers,
   when it last connected, and SHA-256 hashes of the access tokens and codes. Tokens expire (access
   after 24 hours, refresh after 90 days) and are deleted then.
-- **Never sent to the relay:** your saved logins, cookies, site storage, passwords and the
-  encryption key. They stay on your computer.
+- **Never sent to the relay:** your passwords and your computer's encryption key. Your saved
+  logins, cookies and site storage stay on your computer too, unless you choose to seal some for
+  disposable cloud browsers (below).
 - **Server logs:** the hosting provider (Fly.io) and the relay record standard request logs (time,
   path, status, IP address) for operating and securing the service, kept for at most 30 days.
 - **Removing your data:** `assertify unlink` deletes your computer's record and revokes every token
   linked to it.
+
+## Disposable cloud browsers (opt-in)
+
+If you run `assertify cloud-push NAME`, that one login is encrypted on your computer so that only
+the disposable cloud browsers can open it (sealed to their public key), and the sealed copy is stored
+on the relay under a code derived from its name, not the name itself. The relay can't decrypt it.
+
+When an AI app needs a login while your computer is offline, the relay starts a fresh, single-use
+machine for you on Fly.io. It opens your sealed logins in memory, runs the session, sends refreshed
+cookies back sealed the same way, and is destroyed after 10 idle minutes (1 hour at most). No disk,
+screenshots or downloads outlive it. Pages it visits see the machine's address, not yours.
+
+The operator holds the key the machines use, so using cloud browsers means trusting the operator
+with those logins while they run. `assertify cloud-forget` deletes your sealed logins from the relay;
+`assertify unlink` deletes them as well.
 
 The relay isn't used for advertising, isn't sold or shared, and isn't used to train models.
 

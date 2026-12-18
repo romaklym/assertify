@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- Disposable cloud browsers (off unless the server sets `ASSERTIFY_FLEET`): `assertify cloud-push NAME` seals a login to the fleet's public key; while the computer is offline, the relay starts a single-use Fly Machine that opens the sealed logins in memory, runs the session and is destroyed after it goes idle. The relay stores only sealed blobs under HMAC slot IDs and can't read them. New commands: `cloud-push`, `cloud-list`, `cloud-forget`, `worker`, `fleet-keygen`. Setup in `deploy/README.md`.
 - Reviewer demo: `assertify demo` runs a made-up mail site ("Northwind Mail") with a saved login plus `assertify connect`, and the hosted sign-in page can link app reviewers to that demo computer with a passphrase (`ASSERTIFY_REVIEW_PASSPHRASE` and `ASSERTIFY_REVIEW_DEVICE`; off unless both are set). Deploy steps are in `deploy/README.md`.
 - `assertify connect` can start again in the same process after it stops; it used to keep the closed browser.
 

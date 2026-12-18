@@ -7,6 +7,7 @@ the logins and encryption key never leave this computer.
     assertify link ABCD-2345   # approve an AI app (the code comes from the app's sign-in page)
     assertify connect          # keep running so the AI apps can reach the browser
     assertify unlink           # forget this computer on the server and revoke every app's access
+    assertify cloud-push NAME  # seal a login so disposable cloud browsers can use it while this computer is off
 """
 
 from __future__ import annotations
@@ -108,6 +109,110 @@ def link(code: str, yes: bool = False) -> int:
         return 1
     print("Linked. The app's sign-in page continues by itself.")
     print("Keep `uvx assertify-mcp connect` running whenever you want the app to use your browser.")
+    return 0
+
+
+# ---------- sealed logins for the disposable cloud browsers ----------
+
+
+def slot_of(name: str) -> str:
+    """The server's ID for a login: an HMAC of its name under the local vault key, so the server
+    never learns names (which are often email addresses) yet the same login always lands in one slot."""
+    import hmac
+
+    from .vault import Vault
+
+    return hmac.new(Vault().key, b"assertify-slot:" + name.encode(), "sha256").hexdigest()[:32]
+
+
+def fleet_key(dev: dict, trust_new: bool = False) -> str:
+    """The fleet's public key, pinned on first use so a swapped key on the server is noticed."""
+    from .sealed import fingerprint
+
+    status, info = _http("GET", "/fleet/key")
+    if status != 200 or not info.get("public_key"):
+        raise RuntimeError(f"{cloud_url()} doesn't offer cloud browsers.")
+    key = info["public_key"]
+    pinned = dev.get("fleet_key")
+    if pinned and pinned != key and not trust_new:
+        raise RuntimeError(
+            f"The server's cloud-browser key changed (was {fingerprint(pinned)}, now {fingerprint(key)}). "
+            "If you expected this, run again with --trust-new-key."
+        )
+    if pinned != key:
+        _save_device({**dev, "fleet_key": key})
+    return key
+
+
+def cloud_push(names: list[str], trust_new: bool = False) -> int:
+    """Seal saved logins to the fleet key and store them on the server."""
+    import base64
+
+    from .sealed import aad, fingerprint, seal
+    from .vault import Vault, VaultError
+
+    dev = load_device()
+    if not dev:
+        print("Link this computer first: `assertify link CODE`.", file=sys.stderr)
+        return 1
+    try:
+        key = fleet_key(dev, trust_new)
+    except RuntimeError as e:
+        print(e, file=sys.stderr)
+        return 1
+    vault = Vault()
+    rc = 0
+    for name in names:
+        try:
+            state, meta = vault.load(name)
+        except VaultError as e:
+            print(e, file=sys.stderr)
+            rc = 1
+            continue
+        slot = slot_of(name)
+        plain = json.dumps({"name": name, "state": state, "meta": meta}).encode()
+        blob = base64.b64encode(seal(key, plain, aad(dev["device_id"], slot))).decode()
+        status, data = _http("PUT", "/device/sealed", {"slot": slot, "blob": blob}, dev=dev)
+        if status != 200:
+            print(f"{name}: {data.get('error', f'HTTP {status}')}", file=sys.stderr)
+            rc = 1
+        else:
+            print(f"{name}: sealed for cloud browsers (key {fingerprint(key)}).")
+    return rc
+
+
+def cloud_list() -> int:
+    from .vault import Vault
+
+    dev = load_device()
+    if not dev:
+        print("This computer isn't linked.")
+        return 0
+    status, data = _http("GET", "/device/sealed", dev=dev)
+    if status != 200:
+        print(data.get("error", f"HTTP {status}"), file=sys.stderr)
+        return 1
+    names = {slot_of(m["name"]): m["name"] for m in Vault().list() if "error" not in m}
+    rows = data.get("sealed", [])
+    if not rows:
+        print("No logins are sealed for cloud browsers.")
+    for r in rows:
+        print(f"{names.get(r['slot'], '(a login no longer saved here)')}  {r['size']} bytes")
+    return 0
+
+
+def cloud_forget(names: list[str]) -> int:
+    dev = load_device()
+    if not dev:
+        print("This computer isn't linked.")
+        return 0
+    targets = [f"?slot={slot_of(n)}" for n in names] or [""]
+    for q in targets:
+        status, data = _http("DELETE", "/device/sealed" + q, dev=dev)
+        if status != 200:
+            print(data.get("error", f"HTTP {status}"), file=sys.stderr)
+            return 1
+    print("Removed from the cloud." if names else "Removed every cloud login for this computer.")
     return 0
 
 
