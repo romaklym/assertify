@@ -13,6 +13,7 @@ the logins and encryption key never leave this computer.
 from __future__ import annotations
 
 import asyncio
+import inspect
 import json
 import os
 import platform
@@ -231,7 +232,13 @@ def unlink() -> int:
 
 
 async def _tools(mcp) -> list[dict]:
-    return [t.model_dump(mode="json", by_alias=True, exclude_none=True) for t in await mcp.list_tools()]
+    # cleandoc: Python 3.13 strips docstring indentation at compile time and 3.10-3.12 don't,
+    # so normalise here to get the same tool list on every version.
+    tools = [t.model_dump(mode="json", by_alias=True, exclude_none=True) for t in await mcp.list_tools()]
+    for t in tools:
+        if t.get("description"):
+            t["description"] = inspect.cleandoc(t["description"])
+    return tools
 
 
 async def _run_call(mcp, ws, send_lock: asyncio.Lock, msg: dict) -> None:
