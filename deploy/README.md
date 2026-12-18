@@ -70,6 +70,9 @@ wrong passphrases from one address block it for an hour. Turn the box off after 
 
 ## Disposable cloud browsers
 
+> For your own account, `assertify cloud-setup` does every step in this section for you (see the
+> main README, "Run it on your own Fly.io account"). The manual steps are below.
+
 When a user's computer isn't connected, the relay can start a throwaway browser for them in a fresh
 Fly Machine (a Firecracker microVM), run the session there, and destroy the machine afterwards. Code:
 [`fleet.py`](../src/assertify/fleet.py) (starting and tracking machines),

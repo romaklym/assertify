@@ -184,3 +184,56 @@ def test_cloud_browser_end_to_end(server, site, monkeypatch):  # noqa: F811
             await s.call_tool("close_session", {"session_id": sid})
 
     asyncio.run(asyncio.wait_for(go(), 180))
+
+
+def test_cloud_setup_on_your_own_fly_account(server, monkeypatch, capsys):  # noqa: F811
+    """`assertify cloud-setup` with flyctl faked: what it runs, where each secret goes, and that this
+    computer ends up pointed at the new relay with its logins sealed for it."""
+    from assertify import selfhost
+
+    calls = []
+
+    def fake_run(self, *args, stdin=None, cwd=None, capture=True):
+        calls.append((args, stdin, cwd))
+        if args[0] == "deploy":
+            assert (selfhost.Path(cwd) / args[args.index("-c") + 1]).exists()
+        return "FlyV1 scoped-token" if args[:2] == ("tokens", "create") else ""
+
+    monkeypatch.setattr(selfhost.Fly, "run", fake_run)
+    monkeypatch.setattr(selfhost, "find_flyctl", lambda: "fly")
+    monkeypatch.setattr(selfhost, "relay_url", lambda app: server)  # the local relay stands in for Fly
+    monkeypatch.setattr(selfhost, "wait_healthy", lambda url: None)
+    monkeypatch.setattr(sealed, "keygen", lambda: (PRIV, PUB))
+    monkeypatch.delenv("ASSERTIFY_CLOUD_URL")
+    Vault().save("me@example.com", {"cookies": [COOKIE], "origins": []}, {})
+
+    assert selfhost.setup(yes=True) == 0
+
+    cfg = selfhost.load_config()
+    relay, browsers = cfg["relay_app"], cfg["browsers_app"]
+    assert browsers == relay + "-browsers" and connect.cloud_url() == server
+    secrets_for = {c[0][3]: c[1] for c in calls if c[0][:2] == ("secrets", "import")}
+    assert secrets_for[browsers] == f"ASSERTIFY_WORKER_KEY={PRIV}\n"
+    assert PRIV not in secrets_for[relay] and f"ASSERTIFY_WORKER_PUBKEY={PUB}" in secrets_for[relay]
+    assert "FLY_API_TOKEN=FlyV1 scoped-token" in secrets_for[relay]
+    assert all(PRIV not in " ".join(c[0]) for c in calls)  # never on a command line
+    assert ("tokens", "create", "deploy", "-a", browsers) == calls[[c[0][0] for c in calls].index("tokens")][0][:5]
+    assert connect.cloud_list() == 0 and "me@example.com" in capsys.readouterr().out
+
+    monkeypatch.setattr(selfhost.Fly, "run", fake_run)
+    calls.clear()
+    assert selfhost.teardown(yes=True) == 0
+    assert {c[0][2] for c in calls} == {relay, browsers} and not selfhost.load_config()
+
+
+def test_setup_outside_a_checkout_installs_the_released_package(monkeypatch):
+    from assertify import __version__, selfhost
+
+    monkeypatch.setattr(selfhost, "_source_checkout", lambda: None)
+    ctx = selfhost.build_context("assertify-abc123", "assertify-abc123-browsers", "ams", "https://x.fly.dev")
+    try:
+        assert f"assertify-mcp=={__version__}" in (ctx / "worker.Dockerfile").read_text()
+        assert 'ASSERTIFY_CLOUD_URL = "https://x.fly.dev"' in (ctx / "relay.toml").read_text()
+        assert 'app = "assertify-abc123-browsers"' in (ctx / "worker.toml").read_text()
+    finally:
+        selfhost.shutil.rmtree(ctx)

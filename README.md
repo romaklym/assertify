@@ -341,6 +341,20 @@ minutes. The relay stores only the sealed copy and can't read it. Logging in, ha
 still need your computer. Details and the trust model: [deploy/README.md](deploy/README.md#disposable-cloud-browsers)
 and [PRIVACY.md](PRIVACY.md).
 
+### Run it on your own Fly.io account
+
+To keep the relay and the browsers on infrastructure you own, one command sets everything up:
+
+```
+uvx assertify-mcp cloud-setup        # installs Fly's `fly` tool if needed, signs you in or up
+```
+
+It creates two apps in your Fly.io account (your private relay and its disposable browsers), makes the
+browser key on your computer, builds and deploys both on Fly's servers (no Docker needed), points this
+computer at your relay and offers to seal your saved logins for it. Then add the URL it prints, ending
+in `/mcp`, as a custom connector. Costs land on your Fly.io bill: about $3/month for the relay plus
+about $0.016 an hour per cloud browser while it runs. `uvx assertify-mcp cloud-teardown` deletes both apps.
+
 ## 🔒 Security
 
 - **Storage:** `~/.assertify-mcp/profiles/<name>.enc`, AES-256-GCM, file mode `0600`, folder `0700`. The profile name is bound into the ciphertext, so files can't be swapped or renamed.

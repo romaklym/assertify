@@ -87,6 +87,15 @@ def main() -> None:
     sub.add_parser("cloud-list", help="List the logins sealed for cloud browsers")
     cf = sub.add_parser("cloud-forget", help="Remove sealed logins from the server (all, if none named)")
     cf.add_argument("profiles", nargs="*", metavar="name")
+    cs = sub.add_parser(
+        "cloud-setup", help="Run your own Assertify Cloud with disposable browsers on your Fly.io account"
+    )
+    cs.add_argument("--region", default="iad", help="Fly.io region for the relay and browsers (default iad)")
+    cs.add_argument("--org", default="personal", help="Fly.io organization (default personal)")
+    cs.add_argument("-y", "--yes", action="store_true", help="Don't ask to confirm")
+    cs.add_argument("--no-push", action="store_true", help="Don't offer to seal saved logins for the cloud")
+    ct = sub.add_parser("cloud-teardown", help="Delete the Fly.io apps made by cloud-setup")
+    ct.add_argument("-y", "--yes", action="store_true", help="Don't ask to confirm")
     sub.add_parser("worker", help="Run inside a disposable cloud browser machine (started by the server)")
     sub.add_parser("fleet-keygen", help="Make the key pair for a cloud-browser fleet (server operators)")
     dm = sub.add_parser("demo", help="Run a reviewer demo computer: a fake mail site plus `connect`")
@@ -152,6 +161,18 @@ def main() -> None:
             from .worker import run_worker
 
             sys.exit(run_worker())
+        elif args.cmd in ("cloud-setup", "cloud-teardown"):
+            from .selfhost import SetupError, setup, teardown
+
+            try:
+                if args.cmd == "cloud-setup":
+                    sys.exit(setup(args.region, args.org, args.yes, False if args.no_push else None))
+                sys.exit(teardown(args.yes))
+            except SetupError as e:
+                print(e, file=sys.stderr)
+                if args.cmd == "cloud-setup":
+                    print("Anything already made can be removed with `assertify cloud-teardown`.", file=sys.stderr)
+                sys.exit(1)
         elif args.cmd == "fleet-keygen":
             from .sealed import fingerprint, keygen
 

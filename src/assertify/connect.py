@@ -52,7 +52,10 @@ def _http(method: str, path: str, body: dict | None = None, dev: dict | None = N
 
 
 def cloud_url() -> str:
-    return os.environ.get("ASSERTIFY_CLOUD_URL", DEFAULT_URL).rstrip("/")
+    """ASSERTIFY_CLOUD_URL, else your own relay from `assertify cloud-setup`, else mcp.assertify.co."""
+    from .selfhost import load_config
+
+    return (os.environ.get("ASSERTIFY_CLOUD_URL") or load_config().get("url") or DEFAULT_URL).rstrip("/")
 
 
 def _cred_file() -> Path:
