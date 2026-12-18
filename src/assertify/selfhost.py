@@ -105,8 +105,55 @@ class SetupError(RuntimeError):
 BILLING_HINTS = ("trial has ended", "credit card", "payment method", "add a card", "billing")
 BILLING_FIX = (
     "Fly.io needs a payment card on your account before it can create apps. Add one at "
-    "https://fly.io/trial, then run `assertify cloud-setup` again; it picks up where it stopped."
+    "https://fly.io/trial, then run `{me} cloud-setup` again; it picks up where it stopped."
 )
+
+
+# --- how to run this tool again --------------------------------------------------------------------
+
+
+def own_command() -> str:
+    """The command that runs this same Assertify again, for hints like "run `X cloud-teardown`".
+
+    A plain `assertify` isn't always it: under `uvx` nothing is installed, and an `assertify` on PATH
+    can belong to an older install (or another tool) entirely."""
+    import importlib.metadata
+
+    try:
+        direct = json.loads(importlib.metadata.distribution("assertify-mcp").read_text("direct_url.json") or "{}")
+    except (importlib.metadata.PackageNotFoundError, ValueError):
+        direct = {}
+    prefix = sys.prefix.replace("\\", "/")
+    if "/archive-v" in prefix or "/uv/cache/" in prefix or "/.cache/uv/" in prefix:  # run by uvx
+        url, vcs = direct.get("url", ""), direct.get("vcs_info") or {}
+        if vcs and url:
+            rev = vcs.get("requested_revision")
+            return f"uvx --from git+{url}{'@' + rev if rev else ''} assertify"
+        return "uvx assertify-mcp"
+    if _source_checkout() and (Path.cwd() / "pyproject.toml").exists() and "/.venv" in prefix:
+        return "uv run assertify"
+    found = shutil.which("assertify")
+    script = Path(sys.argv[0]).resolve() if sys.argv and sys.argv[0] else None
+    if found and script and Path(found).resolve() == script:
+        return "assertify"
+    return f"{sys.executable} -m assertify.cli"
+
+
+def path_conflict() -> str | None:
+    """A warning when the `assertify` on PATH isn't this Assertify (for example an old wrapper)."""
+    found = shutil.which("assertify")
+    if not found or own_command() == "assertify":
+        return None
+    try:
+        head = Path(found).read_bytes()[:2000]
+    except OSError:
+        return None
+    if b"assertify.cli" in head or b"assertify-mcp" in head:
+        return None
+    return (
+        f"Note: the `assertify` command on your PATH ({found}) is a different or older install, so use "
+        f"`{own_command()}` for the commands below. To replace it: `uv tool install --force assertify-mcp`."
+    )
 
 
 # --- saved settings -------------------------------------------------------------------------------
@@ -177,7 +224,7 @@ class Fly:
         if p.returncode != 0:
             detail = (p.stderr or p.stdout or "").strip() if capture else ""
             if any(h in detail.lower() for h in BILLING_HINTS):
-                raise SetupError(BILLING_FIX)
+                raise SetupError(BILLING_FIX.format(me=own_command()))
             raise SetupError(f"`fly {' '.join(args[:3])}` failed" + (f": {detail}" if detail else "."))
         return (p.stdout or "").strip() if capture else ""
 
@@ -274,7 +321,9 @@ def setup(region: str = "iad", org: str = "personal", yes: bool = False, push: b
 
     existing = load_config()
     if existing.get("done"):
-        print(f"This computer already uses your cloud at {existing['url']}. Run `assertify cloud-teardown` first.")
+        print(
+            f"This computer already uses your cloud at {existing['url']}. Run `{own_command()} cloud-teardown` first."
+        )
         return 1
 
     exe = find_flyctl()
@@ -367,12 +416,16 @@ def setup(region: str = "iad", org: str = "personal", yes: bool = False, push: b
     ):
         connect.cloud_push(names)
 
+    me = own_command()
     print(
         f"\nDone. Add this as a custom connector in Claude, ChatGPT or any MCP client:\n\n    {url}/mcp\n\n"
-        "When it shows a code, run `assertify link CODE` here. Run `assertify connect` to use this\n"
+        f"When it shows a code, run `{me} link CODE` here. Run `{me} connect` to use this\n"
         "computer's browser; when it isn't running, sessions open in a disposable cloud browser.\n"
-        "`assertify cloud-push NAME` seals more logins later; `assertify cloud-teardown` removes everything."
+        f"`{me} cloud-push NAME` seals more logins later; `{me} cloud-teardown` removes everything."
     )
+    warning = path_conflict()
+    if warning:
+        print("\n" + warning)
     return 0
 
 

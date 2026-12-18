@@ -162,7 +162,7 @@ def main() -> None:
 
             sys.exit(run_worker())
         elif args.cmd in ("cloud-setup", "cloud-teardown"):
-            from .selfhost import SetupError, setup, teardown
+            from .selfhost import SetupError, own_command, setup, teardown
 
             try:
                 if args.cmd == "cloud-setup":
@@ -171,7 +171,11 @@ def main() -> None:
             except SetupError as e:
                 print(e, file=sys.stderr)
                 if args.cmd == "cloud-setup":
-                    print("Anything already made can be removed with `assertify cloud-teardown`.", file=sys.stderr)
+                    print(
+                        f"To remove what was made: `{own_command()} cloud-teardown`. "
+                        "To finish instead, fix the above and run cloud-setup again.",
+                        file=sys.stderr,
+                    )
                 sys.exit(1)
         elif args.cmd == "fleet-keygen":
             from .sealed import fingerprint, keygen

@@ -255,7 +255,7 @@ def test_cloud_setup_explains_billing_and_resumes(monkeypatch):
             return "[]"
         if args[:2] == ("apps", "create"):
             if billing:
-                raise selfhost.SetupError(selfhost.BILLING_FIX)
+                raise selfhost.SetupError(selfhost.BILLING_FIX.format(me="assertify"))
             made.add(args[2])
         if args[:1] == ("deploy",) and "--build-only" not in args:
             raise selfhost.SetupError("stop here")  # end the run after the apps exist
@@ -298,4 +298,40 @@ def test_billing_error_from_flyctl_reads_plainly(monkeypatch):
     monkeypatch.setattr(selfhost.subprocess, "run", fake)
     with pytest.raises(selfhost.SetupError) as e:
         selfhost.Fly("fly").run("apps", "create", "x")
-    assert str(e.value) == selfhost.BILLING_FIX and seen["FLY_NO_UPDATE_CHECK"] == "1"
+    assert (
+        "https://fly.io/trial" in str(e.value)
+        and "cloud-setup` again" in str(e.value)
+        and seen["FLY_NO_UPDATE_CHECK"] == "1"
+    )
+
+
+def test_hints_name_the_command_that_launched_this_tool(monkeypatch, tmp_path):
+    import importlib.metadata as md
+
+    from assertify import selfhost
+
+    class Dist:
+        def read_text(self, name):
+            return json.dumps(
+                {
+                    "url": "https://github.com/romaklym/assertify",
+                    "vcs_info": {"vcs": "git", "requested_revision": "cloud-browsers"},
+                }
+            )
+
+    monkeypatch.setattr(md, "distribution", lambda name: Dist())
+    monkeypatch.setattr(selfhost.sys, "prefix", "/Users/x/.cache/uv/archive-v0/abc")
+    assert selfhost.own_command() == "uvx --from git+https://github.com/romaklym/assertify@cloud-browsers assertify"
+
+    monkeypatch.setattr(md, "distribution", lambda name: (_ for _ in ()).throw(md.PackageNotFoundError()))
+    assert selfhost.own_command() == "uvx assertify-mcp"
+
+    # an `assertify` on PATH that is some other program: hints fall back to this Python, with a warning
+    other = tmp_path / "assertify"
+    other.write_text('#!/bin/bash\nexec "$HOME/.assertify/runner/assertify-runner" "$@"\n')
+    other.chmod(0o755)
+    monkeypatch.setattr(selfhost.sys, "prefix", str(tmp_path / "venv"))
+    monkeypatch.setenv("PATH", str(tmp_path))
+    monkeypatch.chdir(tmp_path)
+    assert selfhost.own_command().endswith("-m assertify.cli")
+    assert "uv tool install --force assertify-mcp" in selfhost.path_conflict()

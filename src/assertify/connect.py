@@ -51,6 +51,12 @@ def _http(method: str, path: str, body: dict | None = None, dev: dict | None = N
             return e.code, {"error": f"HTTP {e.code}"}
 
 
+def _me() -> str:
+    from .selfhost import own_command
+
+    return own_command()
+
+
 def cloud_url() -> str:
     """ASSERTIFY_CLOUD_URL, else your own relay from `assertify cloud-setup`, else mcp.assertify.co."""
     from .selfhost import load_config
@@ -114,7 +120,7 @@ def link(code: str, yes: bool = False) -> int:
         print(data.get("error", f"HTTP {status}"), file=sys.stderr)
         return 1
     print("Linked. The app's sign-in page continues by itself.")
-    print("Keep `uvx assertify-mcp connect` running whenever you want the app to use your browser.")
+    print(f"Keep `{_me()} connect` running whenever you want the app to use your browser.")
     return 0
 
 
@@ -159,7 +165,7 @@ def cloud_push(names: list[str], trust_new: bool = False) -> int:
 
     dev = load_device()
     if not dev:
-        print("Link this computer first: `assertify link CODE`.", file=sys.stderr)
+        print(f"Link this computer first: `{_me()} link CODE`.", file=sys.stderr)
         return 1
     try:
         key = fleet_key(dev, trust_new)
@@ -296,9 +302,9 @@ async def run_connect() -> None:
                 print(f"The server refused the connection ({e.response.status_code}).", file=sys.stderr)
             except websockets.ConnectionClosed as e:
                 if e.rcvd and e.rcvd.code == 4401:
-                    sys.exit("This computer isn't known to the server any more. Run `assertify link CODE` again.")
+                    sys.exit(f"This computer isn't known to the server any more. Run `{_me()} link CODE` again.")
                 if e.rcvd and e.rcvd.code == 4000:
-                    print("Another `assertify connect` took over for this computer.", file=sys.stderr)
+                    print(f"Another `{_me()} connect` took over for this computer.", file=sys.stderr)
                     return
                 if e.rcvd and e.rcvd.code == 4001:
                     sys.exit("This computer was unlinked.")
