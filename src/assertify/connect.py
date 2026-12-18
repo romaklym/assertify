@@ -55,7 +55,9 @@ def cloud_url() -> str:
     """ASSERTIFY_CLOUD_URL, else your own relay from `assertify cloud-setup`, else mcp.assertify.co."""
     from .selfhost import load_config
 
-    return (os.environ.get("ASSERTIFY_CLOUD_URL") or load_config().get("url") or DEFAULT_URL).rstrip("/")
+    own = load_config()
+    own_url = own.get("url") if own.get("done") else None  # a setup that stopped part-way doesn't count
+    return (os.environ.get("ASSERTIFY_CLOUD_URL") or own_url or DEFAULT_URL).rstrip("/")
 
 
 def _cred_file() -> Path:

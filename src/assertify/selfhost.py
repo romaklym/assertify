@@ -102,6 +102,13 @@ class SetupError(RuntimeError):
     pass
 
 
+BILLING_HINTS = ("trial has ended", "credit card", "payment method", "add a card", "billing")
+BILLING_FIX = (
+    "Fly.io needs a payment card on your account before it can create apps. Add one at "
+    "https://fly.io/trial, then run `assertify cloud-setup` again; it picks up where it stopped."
+)
+
+
 # --- saved settings -------------------------------------------------------------------------------
 
 
@@ -156,18 +163,36 @@ class Fly:
         self.exe = exe
 
     def run(self, *args: str, stdin: str | None = None, cwd: str | None = None, capture: bool = True) -> str:
+        # No self-upgrade in the middle of setup (on Homebrew that runs `brew upgrade` with all its output).
+        env = {**os.environ, "FLY_NO_UPDATE_CHECK": "1"}
         p = subprocess.run(
             [self.exe, *args],
             input=stdin,
             cwd=cwd,
+            env=env,
             text=True,
             stdout=subprocess.PIPE if capture else None,
             stderr=subprocess.PIPE if capture else None,
         )
         if p.returncode != 0:
             detail = (p.stderr or p.stdout or "").strip() if capture else ""
+            if any(h in detail.lower() for h in BILLING_HINTS):
+                raise SetupError(BILLING_FIX)
             raise SetupError(f"`fly {' '.join(args[:3])}` failed" + (f": {detail}" if detail else "."))
         return (p.stdout or "").strip() if capture else ""
+
+    def _names(self, *args: str) -> set[str]:
+        try:
+            rows = json.loads(self.run(*args, "--json") or "[]")
+        except (SetupError, ValueError):
+            return set()
+        return {r.get("Name") or r.get("name") or "" for r in rows if isinstance(r, dict)}
+
+    def apps(self) -> set[str]:
+        return self._names("apps", "list")
+
+    def volumes(self, app: str) -> set[str]:
+        return self._names("volumes", "list", "-a", app)
 
     def signed_in(self) -> bool:
         try:
@@ -248,7 +273,7 @@ def setup(region: str = "iad", org: str = "personal", yes: bool = False, push: b
     from .vault import Vault
 
     existing = load_config()
-    if existing.get("relay_app"):
+    if existing.get("done"):
         print(f"This computer already uses your cloud at {existing['url']}. Run `assertify cloud-teardown` first.")
         return 1
 
@@ -270,8 +295,13 @@ def setup(region: str = "iad", org: str = "personal", yes: bool = False, push: b
         if not fly.signed_in():
             raise SetupError("Not signed in to Fly.io.")
 
-    suffix = secrets.token_hex(3)
-    relay_app, browsers_app = f"assertify-{suffix}", f"assertify-{suffix}-browsers"
+    if existing.get("relay_app"):  # an earlier run stopped part-way: finish it with the same names
+        relay_app, browsers_app = existing["relay_app"], existing["browsers_app"]
+        region, org = existing.get("region", region), existing.get("org", org)
+        print(f"Picking up the earlier setup of {relay_app} where it stopped.")
+    else:
+        suffix = secrets.token_hex(3)
+        relay_app, browsers_app = f"assertify-{suffix}", f"assertify-{suffix}-browsers"
     url = relay_url(relay_app)
     print(
         f"\nThis creates two apps in your Fly.io organization '{org}' ({region}):\n"
@@ -287,9 +317,12 @@ def setup(region: str = "iad", org: str = "personal", yes: bool = False, push: b
     ctx = build_context(relay_app, browsers_app, region, url)
     try:
         print("1/5 Creating the apps...")
-        fly.run("apps", "create", browsers_app, "--org", org)
-        fly.run("apps", "create", relay_app, "--org", org)
-        save_config({"url": url, "relay_app": relay_app, "browsers_app": browsers_app, "region": region, "org": org})
+        config = {"url": url, "relay_app": relay_app, "browsers_app": browsers_app, "region": region, "org": org}
+        save_config(config)  # before anything is made, so a re-run resumes and teardown finds it
+        have = fly.apps()
+        for app in (browsers_app, relay_app):
+            if app not in have:
+                fly.run("apps", "create", app, "--org", org)
 
         print("2/5 Storing the browsers' private key (only on the browsers app)...")
         fly.run("secrets", "import", "-a", browsers_app, "--stage", stdin=f"ASSERTIFY_WORKER_KEY={priv}\n")
@@ -304,7 +337,8 @@ def setup(region: str = "iad", org: str = "personal", yes: bool = False, push: b
         token = token.splitlines()[-1].strip()
 
         print("4/5 Deploying your relay...")
-        fly.run("volumes", "create", "assertify_data", "--size", "1", "--region", region, "-a", relay_app, "--yes")
+        if "assertify_data" not in fly.volumes(relay_app):
+            fly.run("volumes", "create", "assertify_data", "--size", "1", "--region", region, "-a", relay_app, "--yes")
         fly.run(
             "secrets", "import", "-a", relay_app, "--stage",
             stdin=(
@@ -318,6 +352,7 @@ def setup(region: str = "iad", org: str = "personal", yes: bool = False, push: b
     finally:
         shutil.rmtree(ctx, ignore_errors=True)
 
+    save_config({**config, "done": True})
     print("5/5 Linking this computer to your relay...")
     os.environ["ASSERTIFY_CLOUD_URL"] = url
     dev = connect.ensure_device()

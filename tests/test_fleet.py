@@ -237,3 +237,65 @@ def test_setup_outside_a_checkout_installs_the_released_package(monkeypatch):
         assert 'app = "assertify-abc123-browsers"' in (ctx / "worker.toml").read_text()
     finally:
         selfhost.shutil.rmtree(ctx)
+
+
+def test_cloud_setup_explains_billing_and_resumes(monkeypatch):
+    """Fly refuses to create apps until the account has a card: say so plainly, keep the chosen names,
+    and on the next run skip whatever already exists instead of clashing with it."""
+    from assertify import selfhost
+
+    made: set[str] = set()
+    calls = []
+
+    def fake_run(self, *args, stdin=None, cwd=None, capture=True):
+        calls.append(args)
+        if args[:2] == ("apps", "list"):
+            return json.dumps([{"Name": a} for a in sorted(made)])
+        if args[:2] == ("volumes", "list"):
+            return "[]"
+        if args[:2] == ("apps", "create"):
+            if billing:
+                raise selfhost.SetupError(selfhost.BILLING_FIX)
+            made.add(args[2])
+        if args[:1] == ("deploy",) and "--build-only" not in args:
+            raise selfhost.SetupError("stop here")  # end the run after the apps exist
+        return "FlyV1 t" if args[:2] == ("tokens", "create") else ""
+
+    monkeypatch.setattr(selfhost.Fly, "run", fake_run)
+    monkeypatch.setattr(selfhost, "find_flyctl", lambda: "fly")
+
+    billing = True
+    with pytest.raises(selfhost.SetupError, match="payment card"):
+        selfhost.setup(yes=True)
+    first = selfhost.load_config()
+    assert first["relay_app"] and not first.get("done") and not made
+    assert connect.cloud_url() != first["url"]  # not pointed at a relay that doesn't exist
+
+    billing = False
+    with pytest.raises(selfhost.SetupError, match="stop here"):
+        selfhost.setup(yes=True)
+    assert made == {first["relay_app"], first["browsers_app"]}  # same names, no clash
+
+    calls.clear()
+    with pytest.raises(selfhost.SetupError, match="stop here"):
+        selfhost.setup(yes=True)
+    assert not [c for c in calls if c[:2] == ("apps", "create")]  # nothing created twice
+
+
+def test_billing_error_from_flyctl_reads_plainly(monkeypatch):
+    from assertify import selfhost
+
+    class Done:
+        returncode, stdout = 1, ""
+        stderr = "Error: trial has ended, please add a credit card by visiting https://fly.io/trial"
+
+    seen = {}
+
+    def fake(cmd, **kw):
+        seen.update(kw["env"])
+        return Done()
+
+    monkeypatch.setattr(selfhost.subprocess, "run", fake)
+    with pytest.raises(selfhost.SetupError) as e:
+        selfhost.Fly("fly").run("apps", "create", "x")
+    assert str(e.value) == selfhost.BILLING_FIX and seen["FLY_NO_UPDATE_CHECK"] == "1"
