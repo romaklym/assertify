@@ -84,7 +84,20 @@ Log in once per account; each one is saved under its email. Your agent then open
 
 ## 🚀 Quick start
 
-You need [uv](https://docs.astral.sh/uv/getting-started/installation/):
+**Install it from your AI tool.** One command, nothing else to download first (it fetches
+[uv](https://docs.astral.sh/uv/) by itself the first time if you don't have it; macOS and Linux):
+
+| Client | Command |
+|---|---|
+| Claude Code | `claude plugin marketplace add romaklym/assertify && claude plugin install assertify-local@assertify` |
+| Codex | `codex mcp add assertify -- sh -c 'eval "$(curl -fsSL https://raw.githubusercontent.com/romaklym/assertify/main/plugin-local/bin/assertify-serve)"'` |
+
+Restart the client, then just ask it: **"Set up Assertify cloud browsers."** It checks what's ready, opens
+Fly.io's sign-in page for you (you can sign up there), tells you the cost and waits for your yes, then
+builds disposable cloud browsers on your own Fly.io account (see [below](#run-it-on-your-own-flyio-account)).
+Or ask it to log in to a site and use it with the browser on this computer; no cloud needed for that.
+
+**Already have uv, or on Windows?** Install uv if you need it:
 
 - **macOS / Linux:** `curl -LsSf https://astral.sh/uv/install.sh | sh`
 - **Windows (PowerShell):** `powershell -ExecutionPolicy ByPass -c "irm https://astral.sh/uv/install.ps1 | iex"`
@@ -324,6 +337,37 @@ Set `ASSERTIFY_HUMANIZE=0` to turn the human input off (faster; fine for your ow
 ## ⚖️ Use it responsibly
 
 Many sites' terms forbid automated access. LinkedIn, Facebook, Instagram, Threads, X and TikTok say so explicitly and do restrict accounts for it. Assertify recognises these sites, runs slower on them, caps page loads lower and tells the agent to keep tasks small and personal. Light personal use (checking your own messages, updating your own profile) is usually fine; scraping, bulk messaging or mass connecting is how accounts get restricted. You are responsible for following the terms of the sites you use.
+
+## ☁️ Cloud browsers (when your computer is off)
+
+With the hosted relay you can let your agent use a login even while your computer is off. Seal it once:
+
+```
+uvx assertify-mcp cloud-push github     # seal one saved login for cloud browsers
+uvx assertify-mcp cloud-list            # what's sealed
+uvx assertify-mcp cloud-forget github   # remove it from the server (no name: remove all)
+```
+
+When your computer isn't connected, the relay starts a fresh single-use browser machine for you, opens
+the sealed login in memory, runs the session, and destroys the machine after it has been idle for 10
+minutes. The relay stores only the sealed copy and can't read it. Logging in, hand-offs and uploads
+still need your computer. Details and the trust model: [deploy/README.md](deploy/README.md#disposable-cloud-browsers)
+and [PRIVACY.md](PRIVACY.md).
+
+### Run it on your own Fly.io account
+
+To keep the relay and the browsers on infrastructure you own, ask your agent to "set up Assertify cloud
+browsers" (with the `assertify-local` plugin or the local server, it uses the `cloud_setup` tool), or run:
+
+```
+uvx assertify-mcp cloud-setup        # installs Fly's `fly` tool if needed, signs you in or up
+```
+
+It creates two apps in your Fly.io account (your private relay and its disposable browsers), makes the
+browser key on your computer, builds and deploys both on Fly's servers (no Docker needed), points this
+computer at your relay and offers to seal your saved logins for it. Then add the URL it prints, ending
+in `/mcp`, as a custom connector. Costs land on your Fly.io bill: about $3/month for the relay plus
+about $0.016 an hour per cloud browser while it runs. `uvx assertify-mcp cloud-teardown` deletes both apps.
 
 ## 🔒 Security
 

@@ -1,0 +1,16 @@
+{
+  "name": "assertify-local",
+  "displayName": "Assertify (on this computer)",
+  "version": "0.7.0",
+  "description": "Use websites you're logged in to, with Assertify running on this computer: no relay, no extra command to keep running. Installs uv on first start if it's missing. Ask Claude to set up disposable cloud browsers on your own Fly.io account and it walks you through it.",
+  "author": {
+    "name": "Roman Klym",
+    "url": "https://github.com/romaklym"
+  },
+  "homepage": "https://github.com/romaklym/assertify",
+  "repository": "https://github.com/romaklym/assertify",
+  "license": "MIT",
+  "keywords": ["browser", "login", "sessions", "automation", "mcp", "cloud"],
+  "mcpServers": "./.mcp.json",
+  "skills": "./skills/"
+}

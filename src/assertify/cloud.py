@@ -19,11 +19,13 @@ Run it with `assertify cloud` (see deploy/README.md).
 from __future__ import annotations
 
 import asyncio
+import base64
 import hashlib
 import html
 import itertools
 import json
 import os
+import re
 import secrets
 import sqlite3
 import time
@@ -50,7 +52,7 @@ from starlette.responses import HTMLResponse, JSONResponse, PlainTextResponse, R
 from starlette.routing import WebSocketRoute
 from starlette.websockets import WebSocket, WebSocketDisconnect
 
-from . import __version__
+from . import __version__, fleet
 
 SCOPE = "assertify"
 ACCESS_TTL = 24 * 3600
@@ -59,11 +61,15 @@ CODE_TTL = 300
 LINK_TTL = 15 * 60
 CALL_TIMEOUT = 180  # a login hand-off waits for the user, so allow a few minutes
 MAX_FRAME = 32 * 1024 * 1024  # screenshots and downloads come back as base64
+MAX_SEALED = 8 * 1024 * 1024  # one sealed login (cookies, local storage, IndexedDB)
+MAX_SEALED_PER_ACCOUNT = 50
+SLOT_RE = re.compile(r"^[a-f0-9]{32}$")  # an HMAC of the login's name, so the server never sees names
 LINK_ALPHABET = "ABCDEFGHJKLMNPQRSTUVWXYZ23456789"  # no 0/O or 1/I
 
 OFFLINE = (
     "The user's computer isn't connected to Assertify, so its browser and saved logins can't be reached. "
-    "Ask the user to run `uvx assertify-mcp connect` on their computer (and keep it running), then try again."
+    "Ask the user to run `uvx assertify-mcp connect` on their computer (and keep it running), then try again. "
+    "To use their logins while the computer is off, they can run `uvx assertify-mcp cloud-push NAME` once."
 )
 
 INSTRUCTIONS = (
@@ -121,6 +127,9 @@ class Store:
                 scopes TEXT, resource TEXT, expires INTEGER);
             CREATE INDEX IF NOT EXISTS tokens_grant ON tokens(grant_id);
             CREATE INDEX IF NOT EXISTS tokens_device ON tokens(device_id);
+            CREATE TABLE IF NOT EXISTS sealed (
+                device_id TEXT NOT NULL, slot TEXT NOT NULL, blob BLOB NOT NULL, updated INTEGER,
+                PRIMARY KEY (device_id, slot));
             """
         )
 
@@ -334,9 +343,25 @@ class Device:
 
 
 class Hub:
-    def __init__(self, store: Store) -> None:
+    def __init__(self, store: Store, base_url: str = "") -> None:
         self.s = store
         self.devices: dict[str, Device] = {}
+        self.workers: dict[str, Device] = {}  # account -> its disposable cloud browser
+        self.fleet = fleet.Fleet(base_url)
+
+    def has_sealed(self, account: str) -> bool:
+        return bool(self.s.one("SELECT 1 FROM sealed WHERE device_id = ?", account))
+
+    async def target(self, account: str) -> Device | None:
+        """The user's own computer if it's connected, else their disposable cloud browser (started on demand)."""
+        if account in self.devices:
+            return self.devices[account]
+        if account in self.workers:
+            return self.workers[account]
+        if not (fleet.enabled() and self.has_sealed(account)):
+            return None
+        await self.fleet.ensure(account, lambda: account in self.workers)
+        return self.workers.get(account)
 
     def tools_for(self, device_id: str | None) -> list[dict]:
         if device_id in self.devices:
@@ -374,19 +399,76 @@ class Hub:
         self.s.q("UPDATE devices SET tools = ?, name = ?, seen = ? WHERE id = ?", json.dumps(tools), name, _now(), did)
         await ws.send_text(json.dumps({"type": "welcome", "server": __version__}))
         try:
-            while True:
-                msg = json.loads(await ws.receive_text())
-                if msg.get("type") == "ping":
-                    await ws.send_text(json.dumps({"type": "pong"}))
-                elif "id" in msg:
-                    dev.answer(msg)
-        except (WebSocketDisconnect, ValueError, RuntimeError):
-            pass
+            await self._serve(ws, dev)
         finally:
             dev.fail_all()
             if self.devices.get(did) is dev:
                 del self.devices[did]
                 self.s.q("UPDATE devices SET seen = ? WHERE id = ?", _now(), did)
+
+    async def _serve(self, ws: WebSocket, dev: Device, worker: bool = False) -> None:
+        try:
+            while True:
+                msg = json.loads(await ws.receive_text())
+                if msg.get("type") == "ping":
+                    await ws.send_text(json.dumps({"type": "pong"}))
+                elif worker and msg.get("type") == "sealed":
+                    self.put_sealed(dev.id, str(msg.get("slot") or ""), str(msg.get("blob") or ""))
+                elif "id" in msg:
+                    dev.answer(msg)
+        except (WebSocketDisconnect, ValueError, RuntimeError):
+            pass
+
+    def put_sealed(self, account: str, slot: str, blob_b64: str) -> str | None:
+        """Store one sealed login; returns an error message, or None when stored."""
+        if not SLOT_RE.match(slot):
+            return "bad slot"
+        try:
+            blob = base64.b64decode(blob_b64, validate=True)
+        except ValueError:
+            return "blob isn't base64"
+        if not blob.startswith(b"AS2") or len(blob) > MAX_SEALED:
+            return "not a sealed login, or too big"
+        exists = self.s.one("SELECT 1 FROM sealed WHERE device_id = ? AND slot = ?", account, slot)
+        count = self.s.one("SELECT COUNT(*) AS n FROM sealed WHERE device_id = ?", account)["n"]
+        if not exists and count >= MAX_SEALED_PER_ACCOUNT:
+            return f"at most {MAX_SEALED_PER_ACCOUNT} cloud logins per computer"
+        self.s.q("INSERT OR REPLACE INTO sealed VALUES (?, ?, ?, ?)", account, slot, blob, _now())
+        return None
+
+    async def worker_socket(self, ws: WebSocket) -> None:
+        """A disposable cloud browser dialing back with the one-time ticket it was started with."""
+        await ws.accept()
+        try:
+            hello = json.loads(await asyncio.wait_for(ws.receive_text(), 15))
+        except (asyncio.TimeoutError, ValueError, WebSocketDisconnect):
+            await ws.close(code=4400)
+            return
+        account = self.fleet.claim(str(hello.get("ticket") or "")) if hello.get("type") == "worker-hello" else None
+        if not account or not self.s.one("SELECT 1 FROM devices WHERE id = ?", account):
+            await ws.close(code=4401)
+            return
+        tools = [t for t in hello.get("tools") or [] if isinstance(t, dict) and t.get("name")]
+        dev = Device(ws, account, "cloud browser", tools)
+        old = self.workers.get(account)
+        if old:
+            old.fail_all()
+            try:
+                await old.ws.close(code=4000)
+            except Exception:
+                pass
+        rows = self.s.q("SELECT slot, blob FROM sealed WHERE device_id = ?", account)
+        sealed = [{"slot": r["slot"], "blob": base64.b64encode(r["blob"]).decode()} for r in rows]
+        await ws.send_text(json.dumps({"type": "welcome", "server": __version__, "account": account, "sealed": sealed}))
+        self.workers[account] = dev
+        self.fleet.connected(account)
+        try:
+            await self._serve(ws, dev, worker=True)
+        finally:
+            dev.fail_all()
+            if self.workers.get(account) is dev:
+                del self.workers[account]
+            self.fleet.booting.pop(account, None)  # the machine destroys itself once the worker exits
 
 
 # ---------- the MCP server ----------
@@ -407,7 +489,10 @@ class CloudMCP(MCPServer):
 
     async def call_tool(self, name: str, arguments: dict[str, Any], context=None) -> CallToolResult:
         tok = get_access_token()
-        dev = self.hub.devices.get(tok.subject) if tok and tok.subject else None
+        try:
+            dev = await self.hub.target(tok.subject) if tok and tok.subject else None
+        except fleet.FleetError as e:
+            return _error(str(e))
         if not dev:
             return _error(OFFLINE)
         if not any(t.get("name") == name for t in dev.tools):
@@ -442,7 +527,7 @@ def _page(title: str, body: str, status: int = 200) -> HTMLResponse:
 def build(base_url: str, db_path: str) -> tuple[CloudMCP, Hub, Provider]:
     store = Store(db_path)
     provider = Provider(store, base_url)
-    hub = Hub(store)
+    hub = Hub(store, base_url)
     base = base_url.rstrip("/")
     mcp = CloudMCP(
         "assertify",
@@ -602,13 +687,51 @@ def build(base_url: str, db_path: str) -> tuple[CloudMCP, Hub, Provider]:
             info["linked"] = True
         return JSONResponse(info)
 
+    # --- sealed logins for the disposable cloud browsers ---
+
+    @mcp.custom_route("/fleet/key", methods=["GET"])
+    async def fleet_key(_req: Request) -> Response:
+        key = fleet.public_key()
+        if not key:
+            return JSONResponse({"enabled": False}, status_code=404)
+        from .sealed import fingerprint
+
+        return JSONResponse({"enabled": fleet.enabled(), "public_key": key, "fingerprint": fingerprint(key)})
+
+    @mcp.custom_route("/device/sealed", methods=["GET", "PUT", "DELETE"])
+    async def device_sealed(req: Request) -> Response:
+        did = device_of(req)
+        if not did:
+            return JSONResponse({"error": "unknown computer"}, status_code=401)
+        if req.method == "GET":
+            rows = store.q("SELECT slot, length(blob) AS size, updated FROM sealed WHERE device_id = ?", did)
+            return JSONResponse({"sealed": [dict(r) for r in rows]})
+        if req.method == "DELETE":
+            slot = req.query_params.get("slot")
+            if slot:
+                store.q("DELETE FROM sealed WHERE device_id = ? AND slot = ?", did, slot)
+            else:
+                store.q("DELETE FROM sealed WHERE device_id = ?", did)
+            return JSONResponse({"deleted": True})
+        try:
+            body = await req.json()
+        except ValueError:
+            body = {}
+        err = hub.put_sealed(did, str(body.get("slot") or ""), str(body.get("blob") or ""))
+        return JSONResponse({"error": err}, status_code=400) if err else JSONResponse({"stored": True})
+
     @mcp.custom_route("/device/unlink", methods=["POST"])
     async def device_unlink(req: Request) -> Response:
         did = device_of(req)
         if not did:
             return JSONResponse({"error": "unknown computer"}, status_code=401)
         store.q("DELETE FROM tokens WHERE device_id = ?", did)
+        store.q("DELETE FROM sealed WHERE device_id = ?", did)
         store.q("DELETE FROM devices WHERE id = ?", did)
+        worker = hub.workers.pop(did, None)
+        if worker:
+            worker.fail_all()
+            await worker.ws.close(code=4001)
         dev = hub.devices.pop(did, None)
         if dev:
             dev.fail_all()
@@ -631,6 +754,7 @@ def app(base_url: str, db_path: str):
     )
     asgi = mcp.streamable_http_app(streamable_http_path="/mcp", transport_security=security, host=host)
     asgi.router.routes.append(WebSocketRoute("/device", hub.socket))
+    asgi.router.routes.append(WebSocketRoute("/worker", hub.worker_socket))
     asgi.state.hub = hub
     return asgi
 

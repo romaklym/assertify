@@ -1,0 +1,9 @@
+# Assertify disposable cloud browsers on Fly.io. See deploy/README.md, "Disposable cloud browsers".
+# This app only holds the image and the fleet private key; the relay creates and destroys its
+# machines through the Machines API. Build and push the image with:
+#   fly deploy --build-only --push -c fly.fleet.toml --image-label latest
+app = "assertify-browsers"
+primary_region = "iad"
+
+[build]
+  dockerfile = "deploy/worker.Dockerfile"

@@ -1,0 +1,8 @@
+{
+  "mcpServers": {
+    "assertify": {
+      "command": "${CLAUDE_PLUGIN_ROOT}/bin/assertify-serve",
+      "args": []
+    }
+  }
+}

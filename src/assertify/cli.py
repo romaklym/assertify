@@ -81,6 +81,23 @@ def main() -> None:
     lk.add_argument("code")
     lk.add_argument("--yes", action="store_true", help="Don't ask to confirm")
     sub.add_parser("unlink", help="Revoke every AI app's access to this computer through mcp.assertify.co")
+    cp = sub.add_parser("cloud-push", help="Seal saved logins so disposable cloud browsers can use them")
+    cp.add_argument("profiles", nargs="+", metavar="name")
+    cp.add_argument("--trust-new-key", action="store_true", help="Accept a changed cloud-browser key")
+    sub.add_parser("cloud-list", help="List the logins sealed for cloud browsers")
+    cf = sub.add_parser("cloud-forget", help="Remove sealed logins from the server (all, if none named)")
+    cf.add_argument("profiles", nargs="*", metavar="name")
+    cs = sub.add_parser(
+        "cloud-setup", help="Run your own Assertify Cloud with disposable browsers on your Fly.io account"
+    )
+    cs.add_argument("--region", default="iad", help="Fly.io region for the relay and browsers (default iad)")
+    cs.add_argument("--org", default="personal", help="Fly.io organization (default personal)")
+    cs.add_argument("-y", "--yes", action="store_true", help="Don't ask to confirm")
+    cs.add_argument("--no-push", action="store_true", help="Don't offer to seal saved logins for the cloud")
+    ct = sub.add_parser("cloud-teardown", help="Delete the Fly.io apps made by cloud-setup")
+    ct.add_argument("-y", "--yes", action="store_true", help="Don't ask to confirm")
+    sub.add_parser("worker", help="Run inside a disposable cloud browser machine (started by the server)")
+    sub.add_parser("fleet-keygen", help="Make the key pair for a cloud-browser fleet (server operators)")
     dm = sub.add_parser("demo", help="Run a reviewer demo computer: a fake mail site plus `connect`")
     dm.add_argument("--port", type=int, default=8090, help="Port for the demo site on 127.0.0.1")
     cl = sub.add_parser("cloud", help="Run the public Assertify Cloud server (for hosting mcp.assertify.co)")
@@ -128,6 +145,47 @@ def main() -> None:
             from .connect import unlink
 
             sys.exit(unlink())
+        elif args.cmd == "cloud-push":
+            from .connect import cloud_push
+
+            sys.exit(cloud_push(args.profiles, args.trust_new_key))
+        elif args.cmd == "cloud-list":
+            from .connect import cloud_list
+
+            sys.exit(cloud_list())
+        elif args.cmd == "cloud-forget":
+            from .connect import cloud_forget
+
+            sys.exit(cloud_forget(args.profiles))
+        elif args.cmd == "worker":
+            from .worker import run_worker
+
+            sys.exit(run_worker())
+        elif args.cmd in ("cloud-setup", "cloud-teardown"):
+            from .selfhost import SetupError, own_command, setup, teardown
+
+            try:
+                if args.cmd == "cloud-setup":
+                    sys.exit(setup(args.region, args.org, args.yes, False if args.no_push else None))
+                sys.exit(teardown(args.yes))
+            except SetupError as e:
+                print(e, file=sys.stderr)
+                if args.cmd == "cloud-setup":
+                    print(
+                        f"To remove what was made: `{own_command()} cloud-teardown`. "
+                        "To finish instead, fix the above and run cloud-setup again.",
+                        file=sys.stderr,
+                    )
+                sys.exit(1)
+        elif args.cmd == "fleet-keygen":
+            from .sealed import fingerprint, keygen
+
+            priv, pub = keygen()
+            print("Set on the fleet app only (never on the relay):")
+            print(f"  ASSERTIFY_WORKER_KEY={priv}")
+            print("Set on the relay:")
+            print(f"  ASSERTIFY_WORKER_PUBKEY={pub}")
+            print(f"Fingerprint: {fingerprint(pub)}")
         elif args.cmd == "cloud":
             from .cloud import serve as serve_cloud
 
